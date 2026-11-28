@@ -20,6 +20,7 @@ python3 cli2gif.py --cmd "python3 cli2gif.py --list-themes" --show-cmd --title "
 - **Real PTY capture:** runs your command inside a pseudo-terminal (`pty`) so prompts, line buffering, and escape sequences behave like a real terminal.
 - **Lightweight ANSI/VT100 emulation:** supports carriage returns (`\r` for progress bars), cursor movement (`\x1b[<N>A`, `\x1b[H`, etc.), screen/line clearing (`\x1b[2J`, `\x1b[K`), and ANSI colors & bold text.
 - **Interactive automation:** feed timed inputs via a JSON `steps.json` file.
+- **Distinct input highlighting:** highlights user input (interactive steps and `--show-cmd`) in a distinct color from program output by default (customizable via `--input-color` or disabled via `--no-highlight-input`).
 - **Real-time pacing:** preserves natural delays between outputs and skips duplicate frames to keep GIF sizes small.
 - **9 built-in open-source themes:** `catppuccin-mocha` (default), `dracula`, `gruvbox-dark`, `monokai`, `nord`, `one-dark`, `solarized-dark`, `solarized-light`, and `tokyo-night`.
 
@@ -95,17 +96,17 @@ python3 cli2gif.py \
 ```
 
 ### B+ Tree Human Resources Manager (`Examples/bplus_hrm.gif`)
-Recording an interactive B+ Tree database CLI (`SistemaRH.exe`) with employee lookup and tree structure visualization in `gruvbox-dark`:
+Recording an interactive B+ Tree database CLI (`HRMSystem.exe`) with employee lookup and tree structure visualization in `tokyo-night`:
 
 ![B+ Tree HRM Example](Examples/bplus_hrm.gif)
 
 ```bash
 python3 cli2gif.py \
-  --cmd "./SistemaRH.exe" \
+  --cmd "./HRMSystem.exe" \
   --steps steps_bplus.json \
   --cwd /path/to/BPlusTree-HRM \
-  --title "SistemaRH.exe — B+ Tree HRM" \
-  --theme gruvbox-dark \
+  --title "HRMSystem.exe — B+ Tree HRM" \
+  --theme tokyo-night \
   --width 900 \
   --height 540 \
   --font-size 14 \
@@ -215,6 +216,8 @@ Available themes:
 | `--list-themes` | `False` | List all available built-in themes and exit. |
 | `--show-cmd` | `False` | Show the executed command at the top of the terminal before its output. |
 | `--prompt` | `"$ "` | Shell prompt prefix displayed before the command when `--show-cmd` is enabled. |
+| `--input-color` | `cyan` | Color for highlighted user input (`cyan`, `yellow`, `green`, `blue`, `magenta`, `red`, or `#RRGGBB`). |
+| `--no-highlight-input` | `False` | Disable distinct color highlighting for user input. |
 | `--width` | `760` | GIF width in pixels. |
 | `--height` | `480` | GIF height in pixels. |
 | `--font-size` | `16` | Monospace font size in pixels. |

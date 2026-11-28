@@ -17,6 +17,7 @@ import re
 import select
 import shlex
 import subprocess
+import termios
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
@@ -159,7 +160,27 @@ THEMES: Dict[str, Theme] = {
 
 DEFAULT_THEME = "catppuccin-mocha"
 
+INPUT_COLOR_NAMES: Dict[str, int] = {
+    "red": 31,
+    "green": 32,
+    "yellow": 33,
+    "blue": 34,
+    "magenta": 35,
+    "cyan": 36,
+}
+
 ANSI_RE = re.compile(r"\x1b\[([0-9;]*)([A-Za-z])")
+
+
+def resolve_input_color(color_spec: str, theme: Theme) -> Tuple[int, int, int]:
+    spec = color_spec.strip().lower()
+    if spec in INPUT_COLOR_NAMES:
+        return theme.ansi[INPUT_COLOR_NAMES[spec]]
+    if re.fullmatch(r"#[0-9a-f]{6}", spec):
+        return (int(spec[1:3], 16), int(spec[3:5], 16), int(spec[5:7], 16))
+    raise ValueError(
+        f"Invalid --input-color '{color_spec}'. Use one of {', '.join(INPUT_COLOR_NAMES)} or #RRGGBB."
+    )
 
 
 @dataclass
@@ -217,6 +238,15 @@ class TerminalEmulator:
                 else:
                     self._put_char(ch)
             i += 1
+
+    def feed_input(self, text: str, color: Tuple[int, int, int], bold: bool = True):
+        saved_fg, saved_bold = self.fg, self.bold
+        self.fg = color
+        self.bold = bold
+        try:
+            self.feed(text)
+        finally:
+            self.fg, self.bold = saved_fg, saved_bold
 
     def _put_char(self, ch: str):
         self._ensure_pos()
@@ -342,17 +372,31 @@ def record_cli(
     theme: Theme,
     show_cmd: bool = False,
     prompt: str = "$ ",
+    highlight_input: bool = True,
+    input_color: Optional[Tuple[int, int, int]] = None,
 ):
     term = TerminalEmulator(theme=theme)
     recorded = []  # (timestamp, snapshot)
     start = time.time()
+    effective_input_color = input_color or theme.ansi[36]
 
     if show_cmd:
-        term.feed(f"\x1b[1;32m{prompt}\x1b[0m{cmd}\r\n")
+        term.feed(f"\x1b[1;32m{prompt}\x1b[0m")
+        if highlight_input:
+            term.feed_input(f"{cmd}\r\n", effective_input_color, bold=True)
+        else:
+            term.feed(f"{cmd}\r\n")
         recorded.append((0.0, term.snapshot()))
         start = time.time() - 0.6
 
     master_fd, slave_fd = pty.openpty()
+    if highlight_input and steps:
+        try:
+            attrs = termios.tcgetattr(slave_fd)
+            attrs[3] &= ~termios.ECHO
+            termios.tcsetattr(slave_fd, termios.TCSANOW, attrs)
+        except termios.error:
+            pass
     proc = subprocess.Popen(
         shlex.split(cmd),
         cwd=cwd or os.getcwd(),
@@ -393,6 +437,11 @@ def record_cli(
         text = step.get("send")
         wait_after = float(step.get("wait", 0.5))
         if text is not None:
+            if highlight_input:
+                term.feed_input(text + "\r\n", effective_input_color, bold=True)
+                snap = term.snapshot()
+                if not recorded or recorded[-1][1] != snap:
+                    recorded.append((time.time() - start, snap))
             os.write(master_fd, (text + "\n").encode("utf-8"))
         until = time.time() + wait_after
         while time.time() < until and proc.poll() is None:
@@ -433,6 +482,16 @@ def main():
         help="Show the executed command with a shell prompt at the start of the GIF",
     )
     parser.add_argument("--prompt", default="$ ", help="Shell prompt prefix used with --show-cmd (default: '$ ')")
+    parser.add_argument(
+        "--no-highlight-input",
+        action="store_true",
+        help="Disable distinct color highlighting for user input (enabled by default)",
+    )
+    parser.add_argument(
+        "--input-color",
+        default="cyan",
+        help="Color for highlighted user input: cyan, yellow, green, blue, magenta, red, or #RRGGBB (default: cyan)",
+    )
     parser.add_argument("--width", type=int, default=760)
     parser.add_argument("--height", type=int, default=480)
     parser.add_argument("--font-size", type=int, default=16)
@@ -452,6 +511,10 @@ def main():
         parser.error("--cmd is required unless --list-themes is specified")
 
     theme = THEMES[args.theme]
+    try:
+        input_color = resolve_input_color(args.input_color, theme)
+    except ValueError as e:
+        parser.error(str(e))
 
     steps = []
     if args.steps:
@@ -473,6 +536,8 @@ def main():
         theme,
         show_cmd=args.show_cmd,
         prompt=args.prompt,
+        highlight_input=not args.no_highlight_input,
+        input_color=input_color,
     )
     if not recorded:
         raise RuntimeError("No output was captured from the command.")
