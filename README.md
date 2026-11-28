@@ -1,24 +1,35 @@
 # cli2gif
 
-Generic Python tool to record any CLI program (interactive or non-interactive) into a clean, dark-themed terminal GIF.
+Turn any CLI program (interactive or non-interactive) into a crisp, terminal-style animated GIF — using only Python and `Pillow`.
+
+---
+
+## Demo
+
+![cli2gif Demo](demo.gif)
+
+*Example generated with `cli2gif` itself:*
+```bash
+python3 cli2gif.py --cmd "python3 cli2gif.py --list-themes" --show-cmd --title "cli2gif — Themes" --out demo.gif
+```
 
 ---
 
 ## Features
 
-- **Pseudo-terminal (`pty`) capture:** runs your CLI in a real PTY so output buffering, prompts, and ANSI escape sequences behave like a real terminal.
-- **Lightweight ANSI/VT100 emulation:** supports carriage returns (`\r` for progress bars), cursor movement (`\x1b[<N>A`, `\x1b[H`, etc.), screen/line clearing (`\x1b[2J`, `\x1b[K`), and ANSI SGR colors & bold text.
-- **Interactive automation:** feed timed inputs via a simple JSON steps file.
-- **Real-time frame pacing:** preserves natural delays between outputs and deduplicates unchanged frames.
-- **Built-in open-source themes:** ships with 9 classic terminal themes (`catppuccin-mocha` as default, `dracula`, `nord`, `gruvbox-dark`, `solarized-dark`, `solarized-light`, `tokyo-night`, `one-dark`, and `monokai`).
+- **Real PTY capture:** runs your command inside a pseudo-terminal (`pty`) so prompts, line buffering, and escape sequences behave like a real terminal.
+- **Lightweight ANSI/VT100 emulation:** supports carriage returns (`\r` for progress bars), cursor movement (`\x1b[<N>A`, `\x1b[H`, etc.), screen/line clearing (`\x1b[2J`, `\x1b[K`), and ANSI colors & bold text.
+- **Interactive automation:** feed timed inputs via a JSON `steps.json` file.
+- **Real-time pacing:** preserves natural delays between outputs and skips duplicate frames to keep GIF sizes small.
+- **9 built-in open-source themes:** `catppuccin-mocha` (default), `dracula`, `gruvbox-dark`, `monokai`, `nord`, `one-dark`, `solarized-dark`, `solarized-light`, and `tokyo-night`.
 
 ---
 
 ## Requirements
 
-- Python 3.8+
-- `Pillow`
-- Linux or macOS (uses `pty` from the Python standard library)
+- **OS:** Linux or macOS *(uses Python's built-in `pty` module)*
+- **Python:** 3.8+
+- **Dependency:** `Pillow`
 
 Install `Pillow`:
 ```bash
@@ -27,16 +38,17 @@ pip install pillow
 
 ---
 
-## Usage
+## Quick Start
 
 ### 1. Non-interactive CLI
-For programs that run, print output (including animations or progress bars), and exit on their own:
+For scripts or tools that print output (including progress bars, spinners, or colored logs) and exit on their own:
 ```bash
-python3 cli2gif.py --cmd "python3 my_script.py --flag" --out demo.gif
+python3 cli2gif.py --cmd "python3 my_script.py --verbose" --out demo.gif
 ```
 
-### 2. Interactive CLI
-Create a `steps.json` file with the inputs to send and how long (in seconds) to wait after each input:
+### 2. Interactive CLI (with `steps.json`)
+Create a `steps.json` file listing each input to type (`send`) and how many seconds to wait afterward (`wait`):
+
 ```json
 [
   {"send": "1", "wait": 0.5},
@@ -47,39 +59,86 @@ Create a `steps.json` file with the inputs to send and how long (in seconds) to 
 ]
 ```
 
-Then run:
+Run `cli2gif.py` pointing to your executable and `steps.json`:
 ```bash
-python3 cli2gif.py --cmd "./GameOfLife.exe" --steps steps.json --out demo.gif
+python3 cli2gif.py \
+  --cmd "./GameOfLife.exe" \
+  --steps steps.json \
+  --cwd /path/to/project \
+  --title "GameOfLife.exe — Terminal" \
+  --out demo.gif
+```
+
+### 3. Recording `cli2gif` itself
+You can generate the `demo.gif` shown above by running:
+```bash
+python3 cli2gif.py --cmd "python3 cli2gif.py --list-themes" --show-cmd --title "cli2gif — Themes" --out demo.gif
 ```
 
 ---
 
-## CLI Options
+## More Examples
 
-| Flag | Default | Description |
-| :--- | :--- | :--- |
-| `--cmd` | *(required)* | Command to execute (e.g. `"./app --help"`). |
-| `--steps` | `None` | Path to a JSON file containing interactive `{"send": "...", "wait": 0.5}` steps. |
-| `--cwd` | Current directory | Working directory where the command will run. |
-| `--out` | `demo.gif` | Output GIF file path. |
-| `--title` | `<binary> — Terminal` | Text displayed in the terminal window title bar. |
-| `--theme` | `catppuccin-mocha` | Color theme for the terminal window and ANSI palette. |
-| `--list-themes` | `False` | List all available built-in themes and exit. |
-| `--width` | `760` | GIF width in pixels. |
-| `--height` | `480` | GIF height in pixels. |
-| `--font-size` | `16` | Monospace font size in pixels. |
-| `--font` | Auto-detected | Custom path to a `.ttf` or `.ttc` monospace font. |
-| `--max-duration` | `15.0` | Maximum recording duration in seconds. |
-| `--end-pause` | `1400` | Pause duration on the final frame in milliseconds. |
+### Interactive C Program (`example.gif`)
+Recording an interactive menu-driven C program (`GameOfLife.exe`) using `steps.json`:
+
+![Interactive CLI Example](example.gif)
+
+```bash
+python3 cli2gif.py \
+  --cmd "./GameOfLife.exe" \
+  --steps steps.json \
+  --cwd /path/to/GameOfLife \
+  --title "GameOfLife.exe — Terminal" \
+  --out example.gif
+```
+
+### Progress Bar / Carriage Return (`\r`)
+`cli2gif` handles `\r` overwrites natively, making it ideal for progress bars and spinners:
+```bash
+python3 cli2gif.py \
+  --cmd "python3 -c \"import time, sys; [print(f'\\rProgress: {i*10}%', end='', flush=True) or time.sleep(0.2) for i in range(11)]; print()\"" \
+  --show-cmd \
+  --theme tokyo-night \
+  --out progress.gif
+```
+
+### Colored Git History with Custom Prompt
+Capture ANSI-colored output with a custom shell prompt:
+```bash
+python3 cli2gif.py \
+  --cmd "git log --oneline -n 8 --color=always" \
+  --show-cmd \
+  --prompt "dev@linux:~/repo$ " \
+  --theme nord \
+  --title "Git History" \
+  --out git_log.gif
+```
+
+### Wide Output / Custom Window Size
+Adjust `--width`, `--height`, and `--font-size` for wider tables or dashboards:
+```bash
+python3 cli2gif.py \
+  --cmd "htop" \
+  --width 960 \
+  --height 600 \
+  --font-size 14 \
+  --theme dracula \
+  --max-duration 5 \
+  --out monitor.gif
+```
 
 ---
 
 ## Themes
 
-The default theme is `catppuccin-mocha`. You can list all available themes or select one with `--theme`:
-
+List all available themes:
 ```bash
 python3 cli2gif.py --list-themes
+```
+
+Apply a theme with `--theme`:
+```bash
 python3 cli2gif.py --cmd "python3 my_script.py" --theme dracula --out demo.gif
 ```
 
@@ -93,3 +152,35 @@ Available themes:
 - `solarized-dark`
 - `solarized-light`
 - `tokyo-night`
+
+---
+
+## CLI Options
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--cmd` | *(required\*)* | Command to execute (e.g. `"./app --help"`). |
+| `--steps` | `None` | Path to a JSON file containing `{"send": "...", "wait": 0.5}` steps. |
+| `--cwd` | Current directory | Working directory where the command will run. |
+| `--out` | `demo.gif` | Output GIF file path. |
+| `--title` | `<binary> — Terminal` | Text displayed in the terminal window title bar. |
+| `--theme` | `catppuccin-mocha` | Color theme for the terminal window and ANSI palette. |
+| `--list-themes` | `False` | List all available built-in themes and exit. |
+| `--show-cmd` | `False` | Show the executed command at the top of the terminal before its output. |
+| `--prompt` | `"$ "` | Shell prompt prefix displayed before the command when `--show-cmd` is enabled. |
+| `--width` | `760` | GIF width in pixels. |
+| `--height` | `480` | GIF height in pixels. |
+| `--font-size` | `16` | Monospace font size in pixels. |
+| `--font` | Auto-detected | Custom path to a `.ttf` or `.ttc` monospace font. |
+| `--max-duration` | `15.0` | Maximum recording duration in seconds. |
+| `--end-pause` | `1400` | Pause duration on the final frame in milliseconds. |
+
+*\*`--cmd` is not required when using `--list-themes`.*
+
+---
+
+## Tips
+
+- **Longer animations:** increase `--max-duration` (e.g., `--max-duration 30`) if your CLI takes more than 15 seconds to finish.
+- **Custom font:** if auto-detection doesn't find a monospace font on your system, pass `--font /path/to/YourFont.ttf`.
+- **Window sizing:** adjust `--width`, `--height`, and `--font-size` so wide tables or ASCII art fit without wrapping.
