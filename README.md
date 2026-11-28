@@ -21,6 +21,7 @@ python3 cli2gif.py --cmd "python3 cli2gif.py --list-themes" --show-cmd --title "
 - **Lightweight ANSI/VT100 emulation:** supports carriage returns (`\r` for progress bars), cursor movement (`\x1b[<N>A`, `\x1b[H`, etc.), screen/line clearing (`\x1b[2J`, `\x1b[K`), and ANSI colors & bold text.
 - **Interactive automation:** feed timed inputs via a JSON `steps.json` file.
 - **Distinct input highlighting:** highlights user input (interactive steps and `--show-cmd`) in a distinct color from program output by default (customizable via `--input-color` or disabled via `--no-highlight-input`).
+- **Automatic semantic coloring:** highlights plain-text CLI output (labels, numbers, dates, percentages, filenames, menu indices, status keywords, tree connectors, and `--show-cmd` tokens) using the active theme's ANSI palette by default while preserving explicit ANSI escapes (`--no-auto-color` to disable).
 - **Real-time pacing:** preserves natural delays between outputs and skips duplicate frames to keep GIF sizes small.
 - **9 built-in open-source themes:** `catppuccin-mocha` (default), `dracula`, `gruvbox-dark`, `monokai`, `nord`, `one-dark`, `solarized-dark`, `solarized-light`, and `tokyo-night`.
 
@@ -91,7 +92,7 @@ python3 cli2gif.py \
   --steps steps.json \
   --cwd "/path/to/PROG2 - Jogo_Da_Vida" \
   --title "GameOfLife.exe — Terminal" \
-  --theme catppuccin-mocha \
+  --theme monokai \
   --out Examples/game_of_life.gif
 ```
 
@@ -140,7 +141,7 @@ python3 cli2gif.py \
 python3 cli2gif.py \
   --cmd "python3 -c \"import time; [print(f'\\rProgress: {i*10}%', end='', flush=True) or time.sleep(0.2) for i in range(11)]; print()\"" \
   --show-cmd \
-  --theme tokyo-night \
+  --theme gruvbox-dark \
   --out Examples/progress.gif
 ```
 
@@ -218,6 +219,7 @@ Available themes:
 | `--prompt` | `"$ "` | Shell prompt prefix displayed before the command when `--show-cmd` is enabled. |
 | `--input-color` | `cyan` | Color for highlighted user input (`cyan`, `yellow`, `green`, `blue`, `magenta`, `red`, or `#RRGGBB`). |
 | `--no-highlight-input` | `False` | Disable distinct color highlighting for user input. |
+| `--no-auto-color` | `False` | Disable automatic semantic color highlighting for plain-text output. |
 | `--width` | `760` | GIF width in pixels. |
 | `--height` | `480` | GIF height in pixels. |
 | `--font-size` | `16` | Monospace font size in pixels. |

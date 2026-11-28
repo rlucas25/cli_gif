@@ -188,6 +188,83 @@ class Cell:
     ch: str = " "
     fg: Tuple[int, int, int] = (205, 214, 244)
     bold: bool = False
+    styled: bool = False
+
+
+AUTO_COLOR_RULES: List[Tuple[re.Pattern, int, int, bool]] = [
+    # Banners and horizontal dividers
+    (re.compile(r"={3,}.*?={3,}|^\s*-{3,}\s*$"), 0, 35, True),
+    # Leaf markers on B+ trees (must run before generic punctuation if matched)
+    (re.compile(r"(?<=\])\*"), 0, 33, True),
+    # Tree connectors, pipe borders, and brackets
+    (re.compile(r"[├└│─|\[\]]"), 0, 90, False),
+    # Leading menu item numbers (e.g., "1.", "2 -", "3)")
+    (re.compile(r"^\s*(\d+\s*[.\-)])"), 1, 33, True),
+    # Interactive prompts (>>, >>>)
+    (re.compile(r"^\s*(>>>?)"), 1, 32, True),
+    # Field / section labels ending in ':'
+    (re.compile(r"(?:^|\|\s*|\t)([A-Za-z][A-Za-z0-9 _/\-]{1,30}:)"), 1, 34, True),
+    # Status keywords
+    (
+        re.compile(
+            r"\b(active|compressed!?|success(?:fully)?|completed|ok|done|yes)\b",
+            re.IGNORECASE,
+        ),
+        0,
+        32,
+        True,
+    ),
+    (
+        re.compile(r"\b(error|failed|invalid|fatal|missing|denied)\b", re.IGNORECASE),
+        0,
+        31,
+        True,
+    ),
+    (re.compile(r"\b(inactive|warning|exiting|no)\b", re.IGNORECASE), 0, 33, False),
+    # CLI flags
+    (
+        re.compile(r"(?<!\S)(--[a-zA-Z0-9][a-zA-Z0-9\-]*|-[a-zA-Z])(?=\s|$|,|\])"),
+        1,
+        33,
+        False,
+    ),
+    # Dates (dd/mm/yyyy)
+    (re.compile(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b"), 0, 35, False),
+    # Percentages
+    (re.compile(r"\b\d+(?:\.\d+)?%"), 0, 32, True),
+    # Common filenames
+    (
+        re.compile(r"\b[\w.\-]+\.(?:c|h|py|txt|huf|hrm|rh|gif|json|md|exe|sh)\b"),
+        0,
+        36,
+        False,
+    ),
+    # Standalone numbers / floats
+    (re.compile(r"\b\d+(?:\.\d+)?\b"), 0, 33, False),
+]
+
+
+def apply_auto_color(
+    row: List[Cell], theme: Theme
+) -> Tuple[Tuple[str, Tuple[int, int, int], bool], ...]:
+    line = "".join(c.ch for c in row)
+    out = [[c.ch, c.fg, c.bold, c.styled] for c in row]
+
+    def paint(start: int, end: int, color: Tuple[int, int, int], bold: bool):
+        for idx in range(start, end):
+            if not out[idx][3]:
+                out[idx][1] = color
+                out[idx][2] = bold
+                out[idx][3] = True
+
+    for pattern, group_idx, ansi_code, is_bold in AUTO_COLOR_RULES:
+        color = theme.ansi[ansi_code]
+        for m in pattern.finditer(line):
+            s, e = m.span(group_idx)
+            if s < e:
+                paint(s, e, color, is_bold)
+
+    return tuple((c[0], c[1], c[2]) for c in out)
 
 
 @dataclass
@@ -195,11 +272,13 @@ class TerminalEmulator:
     theme: Theme = field(default_factory=lambda: THEMES[DEFAULT_THEME])
     cols: int = 80
     rows: int = 24
+    auto_color: bool = True
     lines: List[List[Cell]] = field(default_factory=lambda: [[]])
     cur_row: int = 0
     cur_col: int = 0
     fg: Tuple[int, int, int] = field(init=False)
     bold: bool = False
+    _force_styled: bool = field(default=False, init=False)
 
     def __post_init__(self):
         self.fg = self.theme.fg
@@ -240,17 +319,38 @@ class TerminalEmulator:
             i += 1
 
     def feed_input(self, text: str, color: Tuple[int, int, int], bold: bool = True):
-        saved_fg, saved_bold = self.fg, self.bold
+        saved_fg, saved_bold, saved_force = self.fg, self.bold, self._force_styled
         self.fg = color
         self.bold = bold
+        self._force_styled = True
         try:
             self.feed(text)
         finally:
-            self.fg, self.bold = saved_fg, saved_bold
+            self.fg, self.bold, self._force_styled = saved_fg, saved_bold, saved_force
+
+    def feed_command(self, cmd: str, input_color: Tuple[int, int, int]):
+        token_re = re.compile(r'"[^"]*"|\'[^\']*\'|\s+|[^\s"\']+')
+        seen_first = False
+        for m in token_re.finditer(cmd):
+            tok = m.group(0)
+            if tok.isspace():
+                self.feed(tok)
+                continue
+            if not seen_first:
+                seen_first = True
+                self.feed_input(tok, self.theme.ansi[34], bold=True)
+            elif tok[0] in ('"', "'"):
+                self.feed_input(tok, self.theme.ansi[35], bold=False)
+            elif tok.startswith("-"):
+                self.feed_input(tok, self.theme.ansi[33], bold=False)
+            else:
+                self.feed_input(tok, input_color, bold=False)
+        self.feed("\r\n")
 
     def _put_char(self, ch: str):
         self._ensure_pos()
-        cell = Cell(ch, self.fg, self.bold)
+        is_styled = self._force_styled or (self.fg != self.theme.fg) or self.bold
+        cell = Cell(ch, self.fg, self.bold, is_styled)
         if self.cur_col < len(self.lines[self.cur_row]):
             self.lines[self.cur_row][self.cur_col] = cell
         else:
@@ -305,6 +405,8 @@ class TerminalEmulator:
                     self.fg = self.theme.fg
 
     def snapshot(self) -> Tuple[Tuple[Tuple[str, Tuple[int, int, int], bool], ...], ...]:
+        if self.auto_color:
+            return tuple(apply_auto_color(row, self.theme) for row in self.lines)
         return tuple(tuple((c.ch, c.fg, c.bold) for c in row) for row in self.lines)
 
 
@@ -374,15 +476,18 @@ def record_cli(
     prompt: str = "$ ",
     highlight_input: bool = True,
     input_color: Optional[Tuple[int, int, int]] = None,
+    auto_color: bool = True,
 ):
-    term = TerminalEmulator(theme=theme)
+    term = TerminalEmulator(theme=theme, auto_color=auto_color)
     recorded = []  # (timestamp, snapshot)
     start = time.time()
     effective_input_color = input_color or theme.ansi[36]
 
     if show_cmd:
         term.feed(f"\x1b[1;32m{prompt}\x1b[0m")
-        if highlight_input:
+        if auto_color:
+            term.feed_command(cmd, effective_input_color)
+        elif highlight_input:
             term.feed_input(f"{cmd}\r\n", effective_input_color, bold=True)
         else:
             term.feed(f"{cmd}\r\n")
@@ -492,6 +597,11 @@ def main():
         default="cyan",
         help="Color for highlighted user input: cyan, yellow, green, blue, magenta, red, or #RRGGBB (default: cyan)",
     )
+    parser.add_argument(
+        "--no-auto-color",
+        action="store_true",
+        help="Disable automatic semantic color highlighting for plain-text output (enabled by default)",
+    )
     parser.add_argument("--width", type=int, default=760)
     parser.add_argument("--height", type=int, default=480)
     parser.add_argument("--font-size", type=int, default=16)
@@ -538,6 +648,7 @@ def main():
         prompt=args.prompt,
         highlight_input=not args.no_highlight_input,
         input_color=input_color,
+        auto_color=not args.no_auto_color,
     )
     if not recorded:
         raise RuntimeError("No output was captured from the command.")
