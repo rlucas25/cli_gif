@@ -340,7 +340,18 @@ def record_cli(
     cwd: Optional[str],
     max_duration: float,
     theme: Theme,
+    show_cmd: bool = False,
+    prompt: str = "$ ",
 ):
+    term = TerminalEmulator(theme=theme)
+    recorded = []  # (timestamp, snapshot)
+    start = time.time()
+
+    if show_cmd:
+        term.feed(f"\x1b[1;32m{prompt}\x1b[0m{cmd}\r\n")
+        recorded.append((0.0, term.snapshot()))
+        start = time.time() - 0.6
+
     master_fd, slave_fd = pty.openpty()
     proc = subprocess.Popen(
         shlex.split(cmd),
@@ -351,10 +362,6 @@ def record_cli(
         close_fds=True,
     )
     os.close(slave_fd)
-
-    term = TerminalEmulator(theme=theme)
-    recorded = []  # (timestamp, snapshot)
-    start = time.time()
 
     def drain(timeout=0.12):
         got = False
@@ -420,6 +427,12 @@ def main():
         help=f"Color theme (default: {DEFAULT_THEME})",
     )
     parser.add_argument("--list-themes", action="store_true", help="List available themes and exit")
+    parser.add_argument(
+        "--show-cmd",
+        action="store_true",
+        help="Show the executed command with a shell prompt at the start of the GIF",
+    )
+    parser.add_argument("--prompt", default="$ ", help="Shell prompt prefix used with --show-cmd (default: '$ ')")
     parser.add_argument("--width", type=int, default=760)
     parser.add_argument("--height", type=int, default=480)
     parser.add_argument("--font-size", type=int, default=16)
@@ -452,7 +465,15 @@ def main():
     line_h = int(args.font_size * 1.38)
     title = args.title or f"{os.path.basename(shlex.split(args.cmd)[0])} — Terminal"
 
-    recorded = record_cli(args.cmd, steps, args.cwd, args.max_duration, theme)
+    recorded = record_cli(
+        args.cmd,
+        steps,
+        args.cwd,
+        args.max_duration,
+        theme,
+        show_cmd=args.show_cmd,
+        prompt=args.prompt,
+    )
     if not recorded:
         raise RuntimeError("No output was captured from the command.")
 
