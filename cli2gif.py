@@ -607,7 +607,13 @@ def main():
     parser.add_argument("--font-size", type=int, default=16)
     parser.add_argument("--font", help="Path to a monospace .ttf/.ttc font")
     parser.add_argument("--max-duration", type=float, default=15.0, help="Max recording duration (s)")
-    parser.add_argument("--end-pause", type=int, default=1400, help="Last frame pause (ms)")
+    parser.add_argument("--end-pause", type=int, default=2200, help="Last frame pause (ms)")
+    parser.add_argument(
+        "--speed",
+        type=float,
+        default=0.6,
+        help="Playback speed multiplier (< 1.0 slower, > 1.0 faster; default: 0.6)",
+    )
     args = parser.parse_args()
 
     if args.list_themes:
@@ -619,6 +625,8 @@ def main():
 
     if not args.cmd:
         parser.error("--cmd is required unless --list-themes is specified")
+    if args.speed <= 0:
+        parser.error("--speed must be greater than 0")
 
     theme = THEMES[args.theme]
     try:
@@ -655,13 +663,15 @@ def main():
 
     frames = []
     durations = []
+    min_frame_ms = max(40, int(120 / args.speed))
+    max_frame_ms = max(2000, int(2400 / args.speed))
     for idx, (ts, snap) in enumerate(recorded):
         frames.append(
             render_frame(snap, theme, args.width, args.height, title, font_reg, font_bold, title_font, line_h)
         )
         if idx + 1 < len(recorded):
-            delta_ms = int((recorded[idx + 1][0] - ts) * 1000)
-            durations.append(max(90, min(delta_ms, 2000)))
+            delta_ms = int((recorded[idx + 1][0] - ts) * 1000 / args.speed)
+            durations.append(max(min_frame_ms, min(delta_ms, max_frame_ms)))
         else:
             durations.append(args.end_pause)
 

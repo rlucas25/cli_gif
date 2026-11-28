@@ -10,7 +10,7 @@ Turn any CLI program (interactive or non-interactive) into a crisp, terminal-sty
 
 *Example generated with `cli2gif` itself:*
 ```bash
-python3 cli2gif.py --cmd "python3 cli2gif.py --list-themes" --show-cmd --title "cli2gif — Themes" --out demo.gif
+python3 cli2gif.py --cmd "python3 cli2gif.py --list-themes" --show-cmd --speed 1.0 --title "cli2gif — Themes" --out demo.gif
 ```
 
 ---
@@ -74,7 +74,7 @@ python3 cli2gif.py \
 ### 3. Recording `cli2gif` itself
 You can generate the `demo.gif` shown above by running:
 ```bash
-python3 cli2gif.py --cmd "python3 cli2gif.py --list-themes" --show-cmd --title "cli2gif — Themes" --out demo.gif
+python3 cli2gif.py --cmd "python3 cli2gif.py --list-themes" --show-cmd --speed 1.0 --title "cli2gif — Themes" --out demo.gif
 ```
 
 ---
@@ -93,6 +93,7 @@ python3 cli2gif.py \
   --cwd "/path/to/PROG2 - Jogo_Da_Vida" \
   --title "GameOfLife.exe — Terminal" \
   --theme monokai \
+  --speed 1.0 \
   --out Examples/game_of_life.gif
 ```
 
@@ -142,6 +143,7 @@ python3 cli2gif.py \
   --cmd "python3 -c \"import time; [print(f'\\rProgress: {i*10}%', end='', flush=True) or time.sleep(0.2) for i in range(11)]; print()\"" \
   --show-cmd \
   --theme gruvbox-dark \
+  --speed 1.0 \
   --out Examples/progress.gif
 ```
 
@@ -156,6 +158,7 @@ python3 cli2gif.py \
   --show-cmd \
   --prompt "dev@linux:~/repo$ " \
   --theme nord \
+  --speed 1.0 \
   --title "Git History" \
   --out Examples/git_log.gif
 ```
@@ -170,6 +173,7 @@ python3 cli2gif.py \
   --cmd "python3 cli2gif.py --help" \
   --show-cmd \
   --theme dracula \
+  --speed 1.0 \
   --width 860 \
   --height 520 \
   --font-size 14 \
@@ -225,7 +229,8 @@ Available themes:
 | `--font-size` | `16` | Monospace font size in pixels. |
 | `--font` | Auto-detected | Custom path to a `.ttf` or `.ttc` monospace font. |
 | `--max-duration` | `15.0` | Maximum recording duration in seconds. |
-| `--end-pause` | `1400` | Pause duration on the final frame in milliseconds. |
+| `--speed` | `0.6` | Playback speed multiplier (`< 1.0` slower, `> 1.0` faster). |
+| `--end-pause` | `2200` | Pause duration on the final frame in milliseconds. |
 
 *\*`--cmd` is not required when using `--list-themes`.*
 
