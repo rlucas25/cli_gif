@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""
+cli2gif.py — Records the execution of any CLI program into a terminal-style GIF.
+
+Basic usage (non-interactive program):
+    python3 cli2gif.py --cmd "./my_program --flag" --out demo.gif
+
+Interactive usage (with a JSON steps file):
+    python3 cli2gif.py --cmd "./GameOfLife.exe" --steps steps.json --out demo.gif
+"""
+
+import argparse
+import json
+import os
+import pty
+import re
+import select
+import shlex
+import subprocess
+import time
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+from PIL import Image, ImageDraw, ImageFont
+
+
+@dataclass(frozen=True)
+class Theme:
+    bg: Tuple[int, int, int]
+    bar: Tuple[int, int, int]
+    fg: Tuple[int, int, int]
+    title: Tuple[int, int, int]
+    ansi: Dict[int, Tuple[int, int, int]]
+
+
+def _make_ansi(
+    black, red, green, yellow, blue, magenta, cyan, white,
+    b_black=None, b_red=None, b_green=None, b_yellow=None,
+    b_blue=None, b_magenta=None, b_cyan=None, b_white=None,
+) -> Dict[int, Tuple[int, int, int]]:
+    return {
+        30: black, 31: red, 32: green, 33: yellow,
+        34: blue, 35: magenta, 36: cyan, 37: white,
+        90: b_black or black, 91: b_red or red, 92: b_green or green,
+        93: b_yellow or yellow, 94: b_blue or blue, 95: b_magenta or magenta,
+        96: b_cyan or cyan, 97: b_white or white,
+    }
+
+
+THEMES: Dict[str, Theme] = {
+    "catppuccin-mocha": Theme(
+        bg=(30, 30, 46),
+        bar=(24, 24, 37),
+        fg=(205, 214, 244),
+        title=(166, 173, 200),
+        ansi=_make_ansi(
+            (69, 71, 90), (243, 139, 168), (166, 227, 161), (249, 226, 175),
+            (137, 180, 250), (203, 166, 247), (148, 226, 213), (205, 214, 244),
+            (108, 112, 134), (243, 139, 168), (166, 227, 161), (249, 226, 175),
+            (137, 180, 250), (203, 166, 247), (148, 226, 213), (255, 255, 255),
+        ),
+    ),
+    "dracula": Theme(
+        bg=(40, 42, 54),
+        bar=(33, 34, 44),
+        fg=(248, 248, 242),
+        title=(189, 147, 249),
+        ansi=_make_ansi(
+            (33, 34, 44), (255, 85, 85), (80, 250, 123), (241, 250, 140),
+            (189, 147, 249), (255, 121, 198), (139, 233, 253), (248, 248, 242),
+            (98, 114, 164), (255, 110, 110), (105, 255, 148), (255, 255, 165),
+            (214, 172, 255), (255, 146, 223), (164, 255, 255), (255, 255, 255),
+        ),
+    ),
+    "nord": Theme(
+        bg=(46, 52, 64),
+        bar=(36, 41, 51),
+        fg=(216, 222, 233),
+        title=(143, 188, 187),
+        ansi=_make_ansi(
+            (59, 66, 82), (191, 97, 106), (163, 190, 140), (235, 203, 139),
+            (129, 161, 193), (180, 142, 173), (136, 192, 208), (229, 233, 240),
+            (76, 86, 106), (191, 97, 106), (163, 190, 140), (235, 203, 139),
+            (129, 161, 193), (180, 142, 173), (143, 188, 187), (236, 239, 244),
+        ),
+    ),
+    "gruvbox-dark": Theme(
+        bg=(40, 40, 40),
+        bar=(29, 32, 33),
+        fg=(235, 219, 178),
+        title=(168, 153, 132),
+        ansi=_make_ansi(
+            (40, 40, 40), (204, 36, 29), (152, 151, 26), (215, 153, 33),
+            (69, 133, 136), (177, 98, 134), (104, 157, 106), (168, 153, 132),
+            (146, 131, 116), (251, 73, 52), (184, 187, 38), (250, 189, 47),
+            (131, 165, 152), (211, 134, 155), (142, 192, 124), (235, 219, 178),
+        ),
+    ),
+    "solarized-dark": Theme(
+        bg=(0, 43, 54),
+        bar=(7, 54, 66),
+        fg=(131, 148, 150),
+        title=(147, 161, 161),
+        ansi=_make_ansi(
+            (7, 54, 66), (220, 50, 47), (133, 153, 0), (181, 137, 0),
+            (38, 139, 210), (211, 54, 130), (42, 161, 152), (238, 232, 213),
+            (88, 110, 117), (203, 75, 22), (133, 153, 0), (181, 137, 0),
+            (38, 139, 210), (108, 113, 196), (42, 161, 152), (253, 246, 227),
+        ),
+    ),
+    "solarized-light": Theme(
+        bg=(253, 246, 227),
+        bar=(238, 232, 213),
+        fg=(101, 123, 131),
+        title=(88, 110, 117),
+        ansi=_make_ansi(
+            (7, 54, 66), (220, 50, 47), (133, 153, 0), (181, 137, 0),
+            (38, 139, 210), (211, 54, 130), (42, 161, 152), (238, 232, 213),
+            (88, 110, 117), (203, 75, 22), (133, 153, 0), (181, 137, 0),
+            (38, 139, 210), (108, 113, 196), (42, 161, 152), (0, 43, 54),
+        ),
+    ),
+    "tokyo-night": Theme(
+        bg=(26, 27, 38),
+        bar=(22, 22, 30),
+        fg=(192, 202, 245),
+        title=(169, 177, 214),
+        ansi=_make_ansi(
+            (21, 22, 30), (247, 118, 142), (158, 206, 106), (224, 175, 104),
+            (122, 162, 247), (187, 154, 247), (125, 207, 255), (169, 177, 214),
+            (65, 72, 104), (247, 118, 142), (158, 206, 106), (224, 175, 104),
+            (122, 162, 247), (187, 154, 247), (125, 207, 255), (192, 202, 245),
+        ),
+    ),
+    "one-dark": Theme(
+        bg=(40, 44, 52),
+        bar=(33, 37, 43),
+        fg=(171, 178, 191),
+        title=(152, 195, 121),
+        ansi=_make_ansi(
+            (40, 44, 52), (224, 108, 117), (152, 195, 121), (229, 192, 123),
+            (97, 175, 239), (198, 120, 221), (86, 182, 194), (171, 178, 191),
+            (92, 99, 112), (224, 108, 117), (152, 195, 121), (229, 192, 123),
+            (97, 175, 239), (198, 120, 221), (86, 182, 194), (255, 255, 255),
+        ),
+    ),
+    "monokai": Theme(
+        bg=(39, 40, 34),
+        bar=(30, 31, 28),
+        fg=(248, 248, 242),
+        title=(166, 226, 46),
+        ansi=_make_ansi(
+            (39, 40, 34), (249, 38, 114), (166, 226, 46), (244, 191, 117),
+            (102, 217, 239), (174, 129, 255), (161, 239, 228), (248, 248, 242),
+            (117, 113, 94), (249, 38, 114), (166, 226, 46), (244, 191, 117),
+            (102, 217, 239), (174, 129, 255), (161, 239, 228), (249, 248, 245),
+        ),
+    ),
+}
+
+DEFAULT_THEME = "catppuccin-mocha"
+
+ANSI_RE = re.compile(r"\x1b\[([0-9;]*)([A-Za-z])")
+
+
+@dataclass
+class Cell:
+    ch: str = " "
+    fg: Tuple[int, int, int] = (205, 214, 244)
+    bold: bool = False
+
+
+@dataclass
+class TerminalEmulator:
+    theme: Theme = field(default_factory=lambda: THEMES[DEFAULT_THEME])
+    cols: int = 80
+    rows: int = 24
+    lines: List[List[Cell]] = field(default_factory=lambda: [[]])
+    cur_row: int = 0
+    cur_col: int = 0
+    fg: Tuple[int, int, int] = field(init=False)
+    bold: bool = False
+
+    def __post_init__(self):
+        self.fg = self.theme.fg
+
+    def _ensure_pos(self):
+        while len(self.lines) <= self.cur_row:
+            self.lines.append([])
+        while len(self.lines[self.cur_row]) < self.cur_col:
+            self.lines[self.cur_row].append(Cell(" ", self.theme.fg, False))
+
+    def feed(self, text: str):
+        i = 0
+        n = len(text)
+        while i < n:
+            if text[i] == "\x1b":
+                m = ANSI_RE.match(text, i)
+                if m:
+                    params_str, cmd = m.group(1), m.group(2)
+                    params = [int(p) for p in params_str.split(";") if p.isdigit()]
+                    self._handle_csi(params, cmd)
+                    i = m.end()
+                    continue
+            ch = text[i]
+            if ch == "\r":
+                self.cur_col = 0
+            elif ch == "\n":
+                self.cur_row += 1
+                self.cur_col = 0
+                self._ensure_pos()
+            elif ch == "\b":
+                self.cur_col = max(0, self.cur_col - 1)
+            elif ch >= " " or ch == "\t":
+                if ch == "\t":
+                    for c in "    ":
+                        self._put_char(c)
+                else:
+                    self._put_char(ch)
+            i += 1
+
+    def _put_char(self, ch: str):
+        self._ensure_pos()
+        cell = Cell(ch, self.fg, self.bold)
+        if self.cur_col < len(self.lines[self.cur_row]):
+            self.lines[self.cur_row][self.cur_col] = cell
+        else:
+            self.lines[self.cur_row].append(cell)
+        self.cur_col += 1
+
+    def _handle_csi(self, params: List[int], cmd: str):
+        val = params[0] if params else 1
+        if cmd == "A":  # Cursor Up
+            self.cur_row = max(0, self.cur_row - val)
+        elif cmd == "B":  # Cursor Down
+            self.cur_row += val
+            self._ensure_pos()
+        elif cmd == "C":  # Cursor Forward
+            self.cur_col += val
+        elif cmd == "D":  # Cursor Back
+            self.cur_col = max(0, self.cur_col - val)
+        elif cmd in ("H", "f"):  # Home / Position
+            r = (params[0] - 1) if len(params) >= 1 else 0
+            c = (params[1] - 1) if len(params) >= 2 else 0
+            self.cur_row = max(0, r)
+            self.cur_col = max(0, c)
+            self._ensure_pos()
+        elif cmd == "J":  # Erase in Display
+            mode = params[0] if params else 0
+            if mode == 2:
+                self.lines = [[]]
+                self.cur_row = 0
+                self.cur_col = 0
+        elif cmd == "K":  # Erase in Line
+            mode = params[0] if params else 0
+            self._ensure_pos()
+            if mode == 0:
+                self.lines[self.cur_row] = self.lines[self.cur_row][: self.cur_col]
+            elif mode == 2:
+                self.lines[self.cur_row] = []
+                self.cur_col = 0
+        elif cmd == "m":  # SGR Colors / Style
+            if not params:
+                params = [0]
+            for p in params:
+                if p == 0:
+                    self.fg = self.theme.fg
+                    self.bold = False
+                elif p == 1:
+                    self.bold = True
+                elif p == 22:
+                    self.bold = False
+                elif p in self.theme.ansi:
+                    self.fg = self.theme.ansi[p]
+                elif p == 39:
+                    self.fg = self.theme.fg
+
+    def snapshot(self) -> Tuple[Tuple[Tuple[str, Tuple[int, int, int], bool], ...], ...]:
+        return tuple(tuple((c.ch, c.fg, c.bold) for c in row) for row in self.lines)
+
+
+def find_font(custom_path: Optional[str]) -> Tuple[str, str]:
+    if custom_path and os.path.exists(custom_path):
+        return custom_path, custom_path
+    candidates = [
+        ("/usr/share/fonts/liberation-mono-fonts/LiberationMono-Regular.ttf",
+         "/usr/share/fonts/liberation-mono-fonts/LiberationMono-Bold.ttf"),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"),
+        ("/System/Library/Fonts/Menlo.ttc", "/System/Library/Fonts/Menlo.ttc"),
+    ]
+    for reg, bold in candidates:
+        if os.path.exists(reg):
+            return reg, (bold if os.path.exists(bold) else reg)
+    raise FileNotFoundError("No monospace font found. Pass --font /path/to/font.ttf")
+
+
+def render_frame(
+    snap,
+    theme: Theme,
+    width: int,
+    height: int,
+    title: str,
+    font_reg: ImageFont.FreeTypeFont,
+    font_bold: ImageFont.FreeTypeFont,
+    title_font: ImageFont.FreeTypeFont,
+    line_h: int,
+) -> Image.Image:
+    img = Image.new("RGB", (width, height), theme.bg)
+    draw = ImageDraw.Draw(img)
+
+    # Window title bar
+    draw.rectangle([0, 0, width, 36], fill=theme.bar)
+    draw.ellipse([16, 12, 28, 24], fill=(243, 139, 168))
+    draw.ellipse([36, 12, 48, 24], fill=(249, 226, 175))
+    draw.ellipse([56, 12, 68, 24], fill=(166, 227, 161))
+
+    tw = draw.textlength(title, font=title_font)
+    draw.text(((width - tw) / 2, 10), title, fill=theme.title, font=title_font)
+
+    pad_x, pad_y = 22, 50
+    max_lines = max(1, (height - pad_y - 16) // line_h)
+    visible = snap[-max_lines:]
+
+    y = pad_y
+    for row in visible:
+        x = pad_x
+        for ch, fg, bold in row:
+            f = font_bold if bold else font_reg
+            if ch != " ":
+                draw.text((x, y), ch, fill=fg, font=f)
+            x += f.getlength(ch)
+        y += line_h
+
+    return img
+
+
+def record_cli(
+    cmd: str,
+    steps: List[dict],
+    cwd: Optional[str],
+    max_duration: float,
+    theme: Theme,
+):
+    master_fd, slave_fd = pty.openpty()
+    proc = subprocess.Popen(
+        shlex.split(cmd),
+        cwd=cwd or os.getcwd(),
+        stdin=slave_fd,
+        stdout=slave_fd,
+        stderr=slave_fd,
+        close_fds=True,
+    )
+    os.close(slave_fd)
+
+    term = TerminalEmulator(theme=theme)
+    recorded = []  # (timestamp, snapshot)
+    start = time.time()
+
+    def drain(timeout=0.12):
+        got = False
+        end_t = time.time() + timeout
+        while time.time() < end_t:
+            r, _, _ = select.select([master_fd], [], [], 0.03)
+            if r:
+                try:
+                    data = os.read(master_fd, 4096).decode("utf-8", errors="replace")
+                    if not data:
+                        break
+                    term.feed(data)
+                    got = True
+                    end_t = time.time() + 0.04
+                except OSError:
+                    break
+        if got:
+            snap = term.snapshot()
+            if not recorded or recorded[-1][1] != snap:
+                recorded.append((time.time() - start, snap))
+
+    # Capture initial output
+    drain(0.35)
+
+    # Run interactive steps (if any)
+    for step in steps:
+        if proc.poll() is not None or (time.time() - start) >= max_duration:
+            break
+        text = step.get("send")
+        wait_after = float(step.get("wait", 0.5))
+        if text is not None:
+            os.write(master_fd, (text + "\n").encode("utf-8"))
+        until = time.time() + wait_after
+        while time.time() < until and proc.poll() is None:
+            drain(0.08)
+
+    # Keep recording until process exits or max_duration is reached
+    while proc.poll() is None and (time.time() - start) < max_duration:
+        drain(0.1)
+
+    drain(0.15)
+    try:
+        os.close(master_fd)
+    except OSError:
+        pass
+    if proc.poll() is None:
+        proc.terminate()
+
+    return recorded
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generate an animated GIF from any CLI project.")
+    parser.add_argument("--cmd", help="Command to run (e.g. './app')")
+    parser.add_argument("--steps", help="JSON file with steps: [{'send': '1', 'wait': 0.6}, ...]")
+    parser.add_argument("--cwd", help="Working directory for the command")
+    parser.add_argument("--out", default="demo.gif", help="Output GIF file path")
+    parser.add_argument("--title", help="Window title bar text")
+    parser.add_argument(
+        "--theme",
+        default=DEFAULT_THEME,
+        choices=sorted(THEMES.keys()),
+        help=f"Color theme (default: {DEFAULT_THEME})",
+    )
+    parser.add_argument("--list-themes", action="store_true", help="List available themes and exit")
+    parser.add_argument("--width", type=int, default=760)
+    parser.add_argument("--height", type=int, default=480)
+    parser.add_argument("--font-size", type=int, default=16)
+    parser.add_argument("--font", help="Path to a monospace .ttf/.ttc font")
+    parser.add_argument("--max-duration", type=float, default=15.0, help="Max recording duration (s)")
+    parser.add_argument("--end-pause", type=int, default=1400, help="Last frame pause (ms)")
+    args = parser.parse_args()
+
+    if args.list_themes:
+        print("Available themes:")
+        for name in sorted(THEMES.keys()):
+            suffix = " (default)" if name == DEFAULT_THEME else ""
+            print(f"  - {name}{suffix}")
+        return
+
+    if not args.cmd:
+        parser.error("--cmd is required unless --list-themes is specified")
+
+    theme = THEMES[args.theme]
+
+    steps = []
+    if args.steps:
+        with open(args.steps, "r", encoding="utf-8") as f:
+            steps = json.load(f)
+
+    reg_path, bold_path = find_font(args.font)
+    font_reg = ImageFont.truetype(reg_path, args.font_size)
+    font_bold = ImageFont.truetype(bold_path, args.font_size)
+    title_font = ImageFont.truetype(reg_path, max(12, args.font_size - 3))
+    line_h = int(args.font_size * 1.38)
+    title = args.title or f"{os.path.basename(shlex.split(args.cmd)[0])} — Terminal"
+
+    recorded = record_cli(args.cmd, steps, args.cwd, args.max_duration, theme)
+    if not recorded:
+        raise RuntimeError("No output was captured from the command.")
+
+    frames = []
+    durations = []
+    for idx, (ts, snap) in enumerate(recorded):
+        frames.append(
+            render_frame(snap, theme, args.width, args.height, title, font_reg, font_bold, title_font, line_h)
+        )
+        if idx + 1 < len(recorded):
+            delta_ms = int((recorded[idx + 1][0] - ts) * 1000)
+            durations.append(max(90, min(delta_ms, 2000)))
+        else:
+            durations.append(args.end_pause)
+
+    frames[0].save(
+        args.out,
+        save_all=True,
+        append_images=frames[1:],
+        duration=durations,
+        loop=0,
+        optimize=True,
+    )
+    print(f"GIF saved to {args.out} ({len(frames)} frames)")
+
+
+if __name__ == "__main__":
+    main()
