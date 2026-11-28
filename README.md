@@ -79,25 +79,65 @@ python3 cli2gif.py --cmd "python3 cli2gif.py --list-themes" --show-cmd --title "
 
 ## More Examples
 
-### Interactive C Program (`example.gif`)
+### Interactive C Program — Game of Life (`game_of_life.gif`)
 Recording an interactive menu-driven C program (`GameOfLife.exe`) using `steps.json`:
 
-![Interactive CLI Example](example.gif)
+![Game of Life CLI Example](game_of_life.gif)
 
 ```bash
 python3 cli2gif.py \
   --cmd "./GameOfLife.exe" \
   --steps steps.json \
-  --cwd /path/to/GameOfLife \
+  --cwd "/path/to/PROG2 - Jogo_Da_Vida" \
   --title "GameOfLife.exe — Terminal" \
-  --out example.gif
+  --theme catppuccin-mocha \
+  --out game_of_life.gif
+```
+
+### B+ Tree Human Resources Manager (`bplus_hrm.gif`)
+Recording an interactive B+ Tree database CLI (`SistemaRH.exe`) with employee lookup and tree structure visualization in `gruvbox-dark`:
+
+![B+ Tree HRM Example](bplus_hrm.gif)
+
+```bash
+python3 cli2gif.py \
+  --cmd "./SistemaRH.exe" \
+  --steps steps_bplus.json \
+  --cwd /path/to/BPlusTree-HRM \
+  --title "SistemaRH.exe — B+ Tree HRM" \
+  --theme gruvbox-dark \
+  --width 900 \
+  --height 540 \
+  --font-size 14 \
+  --out bplus_hrm.gif
+```
+
+### Huffman File Compressor (`huffman.gif`)
+Recording a Huffman compression/decompression CLI (`Huffman.exe`) showing file compression, ASCII frequency table, and decompression in `one-dark`:
+
+![Huffman File Compressor Example](huffman.gif)
+
+```bash
+python3 cli2gif.py \
+  --cmd "./Huffman.exe" \
+  --steps steps_huffman.json \
+  --cwd /path/to/File-compressor \
+  --title "Huffman.exe — File Compressor" \
+  --theme one-dark \
+  --width 820 \
+  --height 500 \
+  --font-size 15 \
+  --out huffman.gif
 ```
 
 ### Progress Bar / Carriage Return (`\r`)
 `cli2gif` handles `\r` overwrites natively, making it ideal for progress bars and spinners:
+
+![Progress Bar Example](progress.gif)
+
 ```bash
 python3 cli2gif.py \
-  --cmd "python3 -c \"import time, sys; [print(f'\\rProgress: {i*10}%', end='', flush=True) or time.sleep(0.2) for i in range(11)]; print()\"" \
+  --cmd "python3 -c \"import time; [print(f'\\rProgress: {i*10}%', end='', flush=True) or time.sleep(0.2) for i in range(11)]; print()\"" \
   --show-cmd \
   --theme tokyo-night \
   --out progress.gif
@@ -105,6 +145,9 @@ python3 cli2gif.py \
 
 ### Colored Git History with Custom Prompt
 Capture ANSI-colored output with a custom shell prompt:
+
+![Git History Example](git_log.gif)
+
 ```bash
 python3 cli2gif.py \
   --cmd "git log --oneline -n 8 --color=always" \
@@ -115,17 +158,21 @@ python3 cli2gif.py \
   --out git_log.gif
 ```
 
-### Wide Output / Custom Window Size
-Adjust `--width`, `--height`, and `--font-size` for wider tables or dashboards:
+### CLI Help in Dracula Theme
+Adjust `--width`, `--height`, and `--font-size` for wider help text or tables:
+
+![Help Output in Dracula Theme](help_dracula.gif)
+
 ```bash
 python3 cli2gif.py \
-  --cmd "htop" \
-  --width 960 \
-  --height 600 \
-  --font-size 14 \
+  --cmd "python3 cli2gif.py --help" \
+  --show-cmd \
   --theme dracula \
-  --max-duration 5 \
-  --out monitor.gif
+  --width 860 \
+  --height 520 \
+  --font-size 14 \
+  --title "cli2gif — Help" \
+  --out help_dracula.gif
 ```
 
 ---
