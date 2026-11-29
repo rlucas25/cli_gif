@@ -12,16 +12,34 @@ Interactive usage (with a JSON steps file):
 import argparse
 import json
 import os
-import pty
+import queue
 import re
 import select
 import shlex
+import shutil
 import subprocess
-import termios
+import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 from PIL import Image, ImageDraw, ImageFont
+
+try:
+    import pty
+    import termios
+    HAS_PTY = True
+except ImportError:
+    pty = None  # type: ignore
+    termios = None  # type: ignore
+    HAS_PTY = False
+
+try:
+    import winpty  # type: ignore
+    HAS_WINPTY = True
+except ImportError:
+    winpty = None  # type: ignore
+    HAS_WINPTY = False
 
 
 @dataclass(frozen=True)
@@ -410,20 +428,216 @@ class TerminalEmulator:
         return tuple(tuple((c.ch, c.fg, c.bold) for c in row) for row in self.lines)
 
 
-def find_font(custom_path: Optional[str]) -> Tuple[str, str]:
-    if custom_path and os.path.exists(custom_path):
-        return custom_path, custom_path
-    candidates = [
-        ("/usr/share/fonts/liberation-mono-fonts/LiberationMono-Regular.ttf",
-         "/usr/share/fonts/liberation-mono-fonts/LiberationMono-Bold.ttf"),
+def _get_font_search_dirs() -> List[str]:
+    dirs: List[str] = []
+    if os.name == "nt":
+        windir = os.environ.get("WINDIR") or os.environ.get("SystemRoot") or r"C:\Windows"
+        dirs.append(os.path.join(windir, "Fonts"))
+        local_app = os.environ.get("LOCALAPPDATA")
+        if local_app:
+            dirs.append(os.path.join(local_app, "Microsoft", "Windows", "Fonts"))
+    elif sys.platform == "darwin":
+        dirs.extend([
+            "/System/Library/Fonts",
+            "/Library/Fonts",
+            os.path.expanduser("~/Library/Fonts"),
+        ])
+    else:
+        dirs.extend([
+            "/usr/share/fonts",
+            "/usr/local/share/fonts",
+            os.path.expanduser("~/.local/share/fonts"),
+            os.path.expanduser("~/.fonts"),
+            "/run/current-system/sw/share/X11/fonts",
+            "/var/lib/flatpak/exports/share/fonts",
+        ])
+    return [d for d in dirs if os.path.isdir(d)]
+
+
+def find_font(custom_path: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    if custom_path:
+        expanded = os.path.expanduser(custom_path)
+        if os.path.isfile(expanded):
+            return expanded, expanded
+        # Search for custom filename inside system font directories
+        for base_dir in _get_font_search_dirs():
+            for root, _, files in os.walk(base_dir):
+                for f in files:
+                    if f.lower() == os.path.basename(expanded).lower():
+                        found = os.path.join(root, f)
+                        return found, found
+        # Try resolving font family name via fc-match if available
+        if shutil.which("fc-match"):
+            try:
+                reg = subprocess.check_output(
+                    ["fc-match", "-f", "%{file}", f"{custom_path}:style=Regular"],
+                    text=True, stderr=subprocess.DEVNULL,
+                ).strip()
+                bold = subprocess.check_output(
+                    ["fc-match", "-f", "%{file}", f"{custom_path}:style=Bold"],
+                    text=True, stderr=subprocess.DEVNULL,
+                ).strip()
+                if reg and os.path.isfile(reg):
+                    return reg, (bold if bold and os.path.isfile(bold) else reg)
+            except Exception:
+                pass
+        raise FileNotFoundError(f"Custom font not found: {custom_path}")
+
+    candidates: List[Tuple[str, str]] = []
+
+    if os.name == "nt":
+        for fdir in _get_font_search_dirs():
+            candidates.extend([
+                (os.path.join(fdir, "CascadiaMono.ttf"), os.path.join(fdir, "CascadiaMonoBold.ttf")),
+                (os.path.join(fdir, "CascadiaCode.ttf"), os.path.join(fdir, "CascadiaCodeBold.ttf")),
+                (os.path.join(fdir, "consola.ttf"), os.path.join(fdir, "consolab.ttf")),
+                (os.path.join(fdir, "cour.ttf"), os.path.join(fdir, "courbd.ttf")),
+                (os.path.join(fdir, "lucon.ttf"), os.path.join(fdir, "lucon.ttf")),
+            ])
+
+    # Common Linux paths across Arch, Debian/Ubuntu, Fedora/RHEL, openSUSE, Alpine, etc.
+    candidates.extend([
+        ("/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
+         "/usr/share/fonts/TTF/JetBrainsMono-Bold.ttf"),
+        ("/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
+         "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Bold.ttf"),
+        ("/usr/share/fonts/jetbrains-mono-fonts/JetBrainsMono-Regular.ttf",
+         "/usr/share/fonts/jetbrains-mono-fonts/JetBrainsMono-Bold.ttf"),
+        ("/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+         "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf"),
         ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
          "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"),
+        ("/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
+         "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono-Bold.ttf"),
+        ("/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+         "/usr/share/fonts/dejavu/DejaVuSansMono-Bold.ttf"),
+        ("/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
+         "/usr/share/fonts/liberation/LiberationMono-Bold.ttf"),
+        ("/usr/share/fonts/liberation-mono-fonts/LiberationMono-Regular.ttf",
+         "/usr/share/fonts/liberation-mono-fonts/LiberationMono-Bold.ttf"),
+        ("/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+         "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf"),
+        ("/usr/share/fonts/truetype/liberation2/LiberationMono-Regular.ttf",
+         "/usr/share/fonts/truetype/liberation2/LiberationMono-Bold.ttf"),
+        ("/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
+         "/usr/share/fonts/noto/NotoSansMono-Bold.ttf"),
+        ("/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+         "/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf"),
+        ("/usr/share/fonts/google-noto/NotoSansMono-Regular.ttf",
+         "/usr/share/fonts/google-noto/NotoSansMono-Bold.ttf"),
+        ("/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
+         "/usr/share/fonts/truetype/ubuntu/UbuntuMono-B.ttf"),
+        ("/usr/share/fonts/TTF/UbuntuMono-R.ttf",
+         "/usr/share/fonts/TTF/UbuntuMono-B.ttf"),
+        ("/usr/share/fonts/TTF/FiraCode-Regular.ttf",
+         "/usr/share/fonts/TTF/FiraCode-Bold.ttf"),
+        ("/usr/share/fonts/truetype/firacode/FiraCode-Regular.ttf",
+         "/usr/share/fonts/truetype/firacode/FiraCode-Bold.ttf"),
+        ("/usr/share/fonts/TTF/Hack-Regular.ttf",
+         "/usr/share/fonts/TTF/Hack-Bold.ttf"),
+        ("/usr/share/fonts/truetype/hack/Hack-Regular.ttf",
+         "/usr/share/fonts/truetype/hack/Hack-Bold.ttf"),
+        ("/usr/share/fonts/truetype/freefont/FreeMono.ttf",
+         "/usr/share/fonts/truetype/freefont/FreeMonoBold.ttf"),
+        ("/usr/share/fonts/gnu-free/FreeMono.otf",
+         "/usr/share/fonts/gnu-free/FreeMonoBold.otf"),
+        ("/usr/share/fonts/Adwaita/AdwaitaMono-Regular.ttf",
+         "/usr/share/fonts/Adwaita/AdwaitaMono-Bold.ttf"),
+        # macOS
         ("/System/Library/Fonts/Menlo.ttc", "/System/Library/Fonts/Menlo.ttc"),
-    ]
+        ("/System/Library/Fonts/SFNSMono.ttf", "/System/Library/Fonts/SFNSMono.ttf"),
+        ("/System/Library/Fonts/Monaco.ttf", "/System/Library/Fonts/Monaco.ttf"),
+        ("/Library/Fonts/Courier New.ttf", "/Library/Fonts/Courier New Bold.ttf"),
+    ])
+
     for reg, bold in candidates:
-        if os.path.exists(reg):
-            return reg, (bold if os.path.exists(bold) else reg)
-    raise FileNotFoundError("No monospace font found. Pass --font /path/to/font.ttf")
+        if os.path.isfile(reg):
+            return reg, (bold if os.path.isfile(bold) else reg)
+
+    # Dynamic Fontconfig fallback (works across virtually all Linux & macOS setups with fontconfig)
+    if shutil.which("fc-match"):
+        try:
+            reg = subprocess.check_output(
+                ["fc-match", "-f", "%{file}", "monospace:style=Regular"],
+                text=True, stderr=subprocess.DEVNULL,
+            ).strip()
+            bold = subprocess.check_output(
+                ["fc-match", "-f", "%{file}", "monospace:style=Bold"],
+                text=True, stderr=subprocess.DEVNULL,
+            ).strip()
+            if reg and os.path.isfile(reg) and reg.lower().endswith((".ttf", ".otf", ".ttc")):
+                return reg, (bold if bold and os.path.isfile(bold) else reg)
+        except Exception:
+            pass
+
+    # Recursive directory scan across OS font directories for any monospace TTF/OTF/TTC
+    preferred_prefixes = (
+        "jetbrainsmono", "cascadiamono", "cascadiacode", "consola",
+        "dejavusansmono", "liberationmono", "notosansmono", "ubuntumono",
+        "firacode", "firamono", "hack", "adwaitamono", "menlo", "monaco",
+        "freemono", "droidsansmono", "inconsolata", "sourcecodepro",
+        "ibmplexmono", "geistmono", "caskaydiacove", "meslo", "iosevka",
+        "cour", "lucon",
+    )
+    found_regular: List[Tuple[int, str]] = []
+    found_bold: Dict[str, str] = {}
+
+    for base_dir in _get_font_search_dirs():
+        for root, _, files in os.walk(base_dir):
+            for fname in files:
+                low = fname.lower()
+                if not low.endswith((".ttf", ".otf", ".ttc")):
+                    continue
+                if "emoji" in low or "symbol" in low or "icons" in low:
+                    continue
+                is_mono = "mono" in low or any(low.startswith(p) for p in preferred_prefixes)
+                if not is_mono:
+                    continue
+                full_path = os.path.join(root, fname)
+                rank = 99
+                for idx, pref in enumerate(preferred_prefixes):
+                    if pref in low:
+                        rank = idx
+                        break
+                if "italic" in low or "oblique" in low:
+                    continue
+                if "bold" in low or low in ("consolab.ttf", "courbd.ttf", "ubuntumono-b.ttf"):
+                    found_bold[root] = full_path
+                else:
+                    # Prefer explicit "-Regular" or base filenames over Thin/Light/ExtraBold
+                    penalty = 0 if ("regular" in low or "-" not in low) else 50
+                    found_regular.append((rank + penalty, full_path))
+
+    if found_regular:
+        found_regular.sort(key=lambda item: item[0])
+        best_reg = found_regular[0][1]
+        best_bold = found_bold.get(os.path.dirname(best_reg), best_reg)
+        return best_reg, best_bold
+
+    return None, None
+
+
+def load_fonts(
+    custom_path: Optional[str], font_size: int
+) -> Tuple[ImageFont.ImageFont, ImageFont.ImageFont, ImageFont.ImageFont]:
+    reg_path, bold_path = find_font(custom_path)
+    title_size = max(12, font_size - 3)
+    if reg_path:
+        try:
+            font_reg = ImageFont.truetype(reg_path, font_size)
+            font_bold = ImageFont.truetype(bold_path or reg_path, font_size)
+            title_font = ImageFont.truetype(reg_path, title_size)
+            return font_reg, font_bold, title_font
+        except Exception:
+            pass
+    # Ultimate zero-TTF fallback using Pillow's built-in font
+    try:
+        font_reg = ImageFont.load_default(size=font_size)
+        title_font = ImageFont.load_default(size=title_size)
+    except TypeError:
+        font_reg = ImageFont.load_default()
+        title_font = ImageFont.load_default()
+    return font_reg, font_reg, title_font
 
 
 def render_frame(
@@ -466,44 +680,47 @@ def render_frame(
     return img
 
 
-def record_cli(
+_WIN_SHELL_BUILTINS = {
+    "dir", "type", "echo", "cls", "ver", "cd", "chdir", "copy",
+    "del", "erase", "md", "mkdir", "rd", "rmdir", "ren", "rename",
+    "move", "set", "tree", "vol", "path", "date", "time",
+}
+
+
+def _split_cmd(cmd: str) -> List[str]:
+    if os.name == "nt":
+        parts = shlex.split(cmd, posix=False)
+        cleaned = [
+            p[1:-1] if len(p) >= 2 and p[0] == p[-1] and p[0] in ('"', "'") else p
+            for p in parts
+        ]
+        if cleaned and cleaned[0].lower() in _WIN_SHELL_BUILTINS:
+            return ["cmd.exe", "/c", cmd]
+        return cleaned
+    return shlex.split(cmd)
+
+
+def _record_posix_pty(
     cmd: str,
     steps: List[dict],
     cwd: Optional[str],
     max_duration: float,
-    theme: Theme,
-    show_cmd: bool = False,
-    prompt: str = "$ ",
-    highlight_input: bool = True,
-    input_color: Optional[Tuple[int, int, int]] = None,
-    auto_color: bool = True,
+    term: TerminalEmulator,
+    recorded: List[Tuple[float, Tuple]],
+    start: float,
+    highlight_input: bool,
+    effective_input_color: Tuple[int, int, int],
 ):
-    term = TerminalEmulator(theme=theme, auto_color=auto_color)
-    recorded = []  # (timestamp, snapshot)
-    start = time.time()
-    effective_input_color = input_color or theme.ansi[36]
-
-    if show_cmd:
-        term.feed(f"\x1b[1;32m{prompt}\x1b[0m")
-        if auto_color:
-            term.feed_command(cmd, effective_input_color)
-        elif highlight_input:
-            term.feed_input(f"{cmd}\r\n", effective_input_color, bold=True)
-        else:
-            term.feed(f"{cmd}\r\n")
-        recorded.append((0.0, term.snapshot()))
-        start = time.time() - 0.6
-
     master_fd, slave_fd = pty.openpty()
-    if highlight_input and steps:
+    if highlight_input and steps and termios is not None:
         try:
             attrs = termios.tcgetattr(slave_fd)
             attrs[3] &= ~termios.ECHO
             termios.tcsetattr(slave_fd, termios.TCSANOW, attrs)
-        except termios.error:
+        except Exception:
             pass
     proc = subprocess.Popen(
-        shlex.split(cmd),
+        _split_cmd(cmd),
         cwd=cwd or os.getcwd(),
         stdin=slave_fd,
         stdout=slave_fd,
@@ -532,10 +749,8 @@ def record_cli(
             if not recorded or recorded[-1][1] != snap:
                 recorded.append((time.time() - start, snap))
 
-    # Capture initial output
     drain(0.35)
 
-    # Run interactive steps (if any)
     for step in steps:
         if proc.poll() is not None or (time.time() - start) >= max_duration:
             break
@@ -552,7 +767,6 @@ def record_cli(
         while time.time() < until and proc.poll() is None:
             drain(0.08)
 
-    # Keep recording until process exits or max_duration is reached
     while proc.poll() is None and (time.time() - start) < max_duration:
         drain(0.1)
 
@@ -563,6 +777,167 @@ def record_cli(
         pass
     if proc.poll() is None:
         proc.terminate()
+
+
+def _record_threaded_pipes(
+    cmd: str,
+    steps: List[dict],
+    cwd: Optional[str],
+    max_duration: float,
+    term: TerminalEmulator,
+    recorded: List[Tuple[float, Tuple]],
+    start: float,
+    highlight_input: bool,
+    effective_input_color: Tuple[int, int, int],
+):
+    env = os.environ.copy()
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+
+    args_list = _split_cmd(cmd)
+    use_shell = False
+    if os.name == "nt" and args_list and args_list[0].lower().endswith((".bat", ".cmd")):
+        use_shell = True
+
+    try:
+        proc = subprocess.Popen(
+            cmd if use_shell else args_list,
+            cwd=cwd or os.getcwd(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=env,
+            shell=use_shell,
+            bufsize=0,
+        )
+    except FileNotFoundError:
+        if os.name == "nt":
+            proc = subprocess.Popen(
+                cmd,
+                cwd=cwd or os.getcwd(),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=env,
+                shell=True,
+                bufsize=0,
+            )
+        else:
+            raise
+
+    out_queue: "queue.Queue[Optional[bytes]]" = queue.Queue()
+
+    def _reader():
+        stream = proc.stdout
+        if stream is None:
+            out_queue.put(None)
+            return
+        try:
+            while True:
+                chunk = os.read(stream.fileno(), 4096)
+                if not chunk:
+                    break
+                out_queue.put(chunk)
+        except Exception:
+            pass
+        finally:
+            out_queue.put(None)
+
+    reader_thread = threading.Thread(target=_reader, daemon=True)
+    reader_thread.start()
+    eof_reached = False
+
+    def drain(timeout=0.12):
+        nonlocal eof_reached
+        got = False
+        end_t = time.time() + timeout
+        while time.time() < end_t and not eof_reached:
+            try:
+                chunk = out_queue.get(timeout=0.03)
+                if chunk is None:
+                    eof_reached = True
+                    break
+                data = chunk.decode("utf-8", errors="replace")
+                term.feed(data)
+                got = True
+                end_t = time.time() + 0.04
+            except queue.Empty:
+                pass
+        if got:
+            snap = term.snapshot()
+            if not recorded or recorded[-1][1] != snap:
+                recorded.append((time.time() - start, snap))
+
+    drain(0.35)
+
+    for step in steps:
+        if (proc.poll() is not None and eof_reached) or (time.time() - start) >= max_duration:
+            break
+        text = step.get("send")
+        wait_after = float(step.get("wait", 0.5))
+        if text is not None:
+            if highlight_input:
+                term.feed_input(text + "\r\n", effective_input_color, bold=True)
+                snap = term.snapshot()
+                if not recorded or recorded[-1][1] != snap:
+                    recorded.append((time.time() - start, snap))
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.write((text + "\n").encode("utf-8"))
+                    proc.stdin.flush()
+                except OSError:
+                    pass
+        until = time.time() + wait_after
+        while time.time() < until and (proc.poll() is None or not eof_reached):
+            drain(0.08)
+
+    while (proc.poll() is None or not eof_reached) and (time.time() - start) < max_duration:
+        drain(0.1)
+
+    drain(0.15)
+    if proc.poll() is None:
+        proc.terminate()
+
+
+def record_cli(
+    cmd: str,
+    steps: List[dict],
+    cwd: Optional[str],
+    max_duration: float,
+    theme: Theme,
+    show_cmd: bool = False,
+    prompt: str = "$ ",
+    highlight_input: bool = True,
+    input_color: Optional[Tuple[int, int, int]] = None,
+    auto_color: bool = True,
+    force_pipes: bool = False,
+):
+    term = TerminalEmulator(theme=theme, auto_color=auto_color)
+    recorded: List[Tuple[float, Tuple]] = []  # (timestamp, snapshot)
+    start = time.time()
+    effective_input_color = input_color or theme.ansi[36]
+
+    if show_cmd:
+        term.feed(f"\x1b[1;32m{prompt}\x1b[0m")
+        if auto_color:
+            term.feed_command(cmd, effective_input_color)
+        elif highlight_input:
+            term.feed_input(f"{cmd}\r\n", effective_input_color, bold=True)
+        else:
+            term.feed(f"{cmd}\r\n")
+        recorded.append((0.0, term.snapshot()))
+        start = time.time() - 0.6
+
+    if HAS_PTY and not force_pipes and os.name != "nt":
+        _record_posix_pty(
+            cmd, steps, cwd, max_duration, term, recorded, start,
+            highlight_input, effective_input_color,
+        )
+    else:
+        _record_threaded_pipes(
+            cmd, steps, cwd, max_duration, term, recorded, start,
+            highlight_input, effective_input_color,
+        )
 
     return recorded
 
@@ -639,12 +1014,11 @@ def main():
         with open(args.steps, "r", encoding="utf-8") as f:
             steps = json.load(f)
 
-    reg_path, bold_path = find_font(args.font)
-    font_reg = ImageFont.truetype(reg_path, args.font_size)
-    font_bold = ImageFont.truetype(bold_path, args.font_size)
-    title_font = ImageFont.truetype(reg_path, max(12, args.font_size - 3))
+    font_reg, font_bold, title_font = load_fonts(args.font, args.font_size)
     line_h = int(args.font_size * 1.38)
-    title = args.title or f"{os.path.basename(shlex.split(args.cmd)[0])} — Terminal"
+    cmd_parts = _split_cmd(args.cmd)
+    cmd_name = os.path.basename(cmd_parts[0]) if cmd_parts else "Terminal"
+    title = args.title or f"{cmd_name} — Terminal"
 
     recorded = record_cli(
         args.cmd,

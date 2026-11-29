@@ -29,7 +29,7 @@ python3 cli2gif.py --cmd "python3 cli2gif.py --list-themes" --show-cmd --speed 1
 
 ## Requirements
 
-- **OS:** Linux or macOS *(uses Python's built-in `pty` module)*
+- **OS:** Linux (any distribution), Windows, or macOS
 - **Python:** 3.8+
 - **Dependency:** `Pillow`
 
